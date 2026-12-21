@@ -18,15 +18,32 @@ void Viewer::plane_x_y(double& px, double& py) const {
 }
 
 std::vector<uint8_t> Surface::to_ppm_p6() const {
+    if (width <= 0 || height <= 0) {
+        return {};
+    }
+    const size_t expected = static_cast<size_t>(width) * static_cast<size_t>(height) * 3U;
+    if (rgb.size() < expected) {
+        return {};
+    }
     char hdr[64];
     int hlen = std::snprintf(hdr, sizeof(hdr), "P6\n%d %d\n255\n", width, height);
-    std::vector<uint8_t> out(static_cast<size_t>(hlen) + rgb.size());
+    if (hlen <= 0 || static_cast<size_t>(hlen) >= sizeof(hdr)) {
+        return {};
+    }
+    std::vector<uint8_t> out(static_cast<size_t>(hlen) + expected);
     std::copy(hdr, hdr + hlen, out.begin());
-    std::copy(rgb.begin(), rgb.end(), out.begin() + hlen);
+    std::copy_n(rgb.begin(), expected, out.begin() + hlen);
     return out;
 }
 
 std::vector<uint8_t> Surface::to_bmp() const {
+    if (width <= 0 || height <= 0) {
+        return {};
+    }
+    const size_t expected = static_cast<size_t>(width) * static_cast<size_t>(height) * 3U;
+    if (rgb.size() < expected) {
+        return {};
+    }
     const int row_bytes = width * 3;
     const int pad = (4 - (row_bytes % 4)) % 4;
     const uint32_t img_bytes = static_cast<uint32_t>((row_bytes + pad) * height);
@@ -64,7 +81,12 @@ std::vector<uint8_t> Surface::to_bmp() const {
 }
 
 GridScene::GridScene(int w, int h, std::vector<uint8_t> cells)
-    : width_(w), height_(h), grid_(std::move(cells)) {}
+    : width_(std::max(0, w)), height_(std::max(0, h)), grid_(std::move(cells)) {
+    const size_t needed = static_cast<size_t>(width_) * static_cast<size_t>(height_);
+    if (grid_.size() < needed) {
+        grid_.resize(needed, 1U);
+    }
+}
 
 uint8_t GridScene::cell(int gx, int gy) const {
     if (gx < 0 || gx >= width_ || gy < 0 || gy >= height_) {
@@ -76,7 +98,13 @@ uint8_t GridScene::cell(int gx, int gy) const {
 void GridScene::add_door(int gx, int gy, double initial_open) {
     if (gx >= 0 && gx < width_ && gy >= 0 && gy < height_) {
         grid_[static_cast<size_t>(gy * width_ + gx)] = 4U;
-        doors.push_back({gx, gy, std::clamp(initial_open, 0.0, 1.0), false});
+        double clamped = std::clamp(initial_open, 0.0, 1.0);
+        if (DoorCell* existing = find_door(gx, gy)) {
+            existing->open_ratio = clamped;
+            existing->opening = false;
+            return;
+        }
+        doors.push_back({gx, gy, clamped, false});
     }
 }
 
@@ -106,6 +134,9 @@ bool GridScene::is_solid_for_body(int gx, int gy) const {
 }
 
 void GridScene::step_doors(double dt) {
+    if (dt <= 0.0) {
+        return;
+    }
     for (auto& d : doors) {
         if (d.opening && d.open_ratio < 1.0) {
             d.open_ratio = std::min(1.0, d.open_ratio + dt * 1.5);
@@ -116,11 +147,12 @@ void GridScene::step_doors(double dt) {
 }
 
 void move_viewer_sliding(const GridScene& scene, Viewer& viewer, double dx, double dy, double radius) {
-    auto fits = [&scene, radius](double px, double py) -> bool {
-        int x0 = static_cast<int>(std::floor(px - radius));
-        int x1 = static_cast<int>(std::floor(px + radius));
-        int y0 = static_cast<int>(std::floor(py - radius));
-        int y1 = static_cast<int>(std::floor(py + radius));
+    double r = std::max(0.0, radius);
+    auto fits = [&scene, r](double px, double py) -> bool {
+        int x0 = static_cast<int>(std::floor(px - r));
+        int x1 = static_cast<int>(std::floor(px + r));
+        int y0 = static_cast<int>(std::floor(py - r));
+        int y1 = static_cast<int>(std::floor(py + r));
         for (int gy = y0; gy <= y1; gy++) {
             for (int gx = x0; gx <= x1; gx++) {
                 if (scene.is_solid_for_body(gx, gy)) {
@@ -140,6 +172,10 @@ void move_viewer_sliding(const GridScene& scene, Viewer& viewer, double dx, doub
 }
 
 ColumnSample trace_column_dda(const GridScene& scene, double ox, double oy, double rx, double ry) {
+    if (std::fabs(rx) <= 1e-12 && std::fabs(ry) <= 1e-12) {
+        return {};
+    }
+
     int gx = static_cast<int>(std::floor(ox));
     int gy = static_cast<int>(std::floor(oy));
 
@@ -155,7 +191,8 @@ ColumnSample trace_column_dda(const GridScene& scene, double ox, double oy, doub
                                : ((static_cast<double>(gy + 1) - oy) * delta_y);
 
     int axis = 0;
-    for (int iter = 0; iter < 128; iter++) {
+    int max_steps = std::max(128, (scene.width() + scene.height()) * 2);
+    for (int iter = 0; iter < max_steps; iter++) {
         if (side_x < side_y) {
             side_x += delta_x;
             gx += step_x;
@@ -191,6 +228,9 @@ ColumnSample trace_column_dda(const GridScene& scene, double ox, double oy, doub
 
 Surface render_frame(const GridScene& scene, const Viewer& viewer, const ProceduralAtlas& atlas, int width, int height) {
     Surface surf;
+    if (width <= 0 || height <= 0) {
+        return surf;
+    }
     surf.width = width;
     surf.height = height;
     surf.rgb.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 3U, 0U);
