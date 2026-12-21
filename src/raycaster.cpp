@@ -208,10 +208,10 @@ ColumnSample trace_column_dda(const GridScene& scene, double ox, double oy, doub
             continue;
         }
 
-        double perp = (axis == 0) ? (side_x - delta_x) : (side_y - delta_y);
-        perp = std::max(perp, 1e-4);
-        double hit_coord = (axis == 0) ? (oy + perp * ry) : (ox + perp * rx);
+        double raw_perp = std::max(0.0, (axis == 0) ? (side_x - delta_x) : (side_y - delta_y));
+        double hit_coord = (axis == 0) ? (oy + raw_perp * ry) : (ox + raw_perp * rx);
         double u = hit_coord - std::floor(hit_coord);
+        double perp = std::max(raw_perp, 1e-4);
 
         if (tile == 4U) {
             if (const DoorCell* d = scene.find_door(gx, gy)) {
@@ -305,18 +305,29 @@ Surface render_frame(const GridScene& scene, const Viewer& viewer, const Procedu
             double cam_z = inv_det * (-py * sx + px * sy);
             if (cam_z <= 0.2) continue;
 
-            int screen_x = static_cast<int>((static_cast<double>(width) * 0.5) * (1.0 + cam_u / cam_z));
-            int size_px = std::abs(static_cast<int>(static_cast<double>(height) / cam_z));
-            int sx0 = std::max(0, screen_x - size_px / 2);
-            int sx1 = std::min(width - 1, screen_x + size_px / 2);
-            int sy0 = std::max(0, (height - size_px) / 2);
-            int sy1 = std::min(height - 1, (height + size_px) / 2);
+            double screen_x_d = (static_cast<double>(width) * 0.5) * (1.0 + cam_u / cam_z);
+            double size_d = std::fabs(static_cast<double>(height) / cam_z);
+            if (!std::isfinite(screen_x_d) || !std::isfinite(size_d) || size_d < 1.0) continue;
+
+            double half_d = size_d * 0.5;
+            double x_start_d = screen_x_d - half_d;
+            double x_end_d = screen_x_d + half_d;
+            if (x_end_d < 0.0 || x_start_d >= static_cast<double>(width)) continue;
+
+            double y_start_d = (static_cast<double>(height) - size_d) * 0.5;
+            double y_end_d = (static_cast<double>(height) + size_d) * 0.5;
+            int sx0 = std::max(0, static_cast<int>(std::floor(x_start_d)));
+            int sx1 = std::min(width - 1, static_cast<int>(std::ceil(x_end_d)));
+            int sy0 = std::max(0, static_cast<int>(std::floor(y_start_d)));
+            int sy1 = std::min(height - 1, static_cast<int>(std::ceil(y_end_d)));
 
             for (int col_x = sx0; col_x <= sx1; col_x++) {
                 if (cam_z >= surf.zbuf_cols[static_cast<size_t>(col_x)]) continue;
-                int tu = (col_x - (screen_x - size_px / 2)) * TEX_DIM / std::max(1, size_px);
+                double u_norm = (static_cast<double>(col_x) - x_start_d) / size_d;
+                int tu = std::clamp(static_cast<int>(u_norm * TEX_DIM), 0, TEX_DIM - 1);
                 for (int row_y = sy0; row_y <= sy1; row_y++) {
-                    int tv = (row_y - ((height - size_px) / 2)) * TEX_DIM / std::max(1, size_px);
+                    double v_norm = (static_cast<double>(row_y) - y_start_d) / size_d;
+                    int tv = std::clamp(static_cast<int>(v_norm * TEX_DIM), 0, TEX_DIM - 1);
                     Rgb col = atlas.sample(sp.texture_id, tu, tv);
                     if (col.r == 0U && col.g == 0U && col.b == 0U) continue;
                     size_t pidx = (static_cast<size_t>(row_y) * static_cast<size_t>(width) + static_cast<size_t>(col_x)) * 3U;

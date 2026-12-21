@@ -126,6 +126,14 @@ void test_sliding_doors_open_close_occlusion() {
     auto open_hit = rc::trace_column_dda(scene, 2.0, 3.5, 1.0, 0.0);
     CHECK(open_hit.hit && open_hit.tile_value == 1 && std::fabs(open_hit.perp_dist - 7.0) < 1e-6);
 
+    // Half-open door (open_ratio = 0.5): rays from exact integer grid line (2.0, 3.0)
+    // split cleanly between open half (u < 0.5 -> passes through) and closed half (u >= 0.5 -> hits door).
+    scene.add_door(4, 3, 0.5);
+    auto open_half = rc::trace_column_dda(scene, 2.0, 3.0, 1.0, 0.15);
+    CHECK(open_half.hit && open_half.tile_value != 4 && open_half.perp_dist > 2.5);
+    auto closed_half = rc::trace_column_dda(scene, 2.0, 3.0, 1.0, 0.35);
+    CHECK(closed_half.hit && closed_half.tile_value == 4 && std::fabs(closed_half.perp_dist - 2.0) < 1e-6);
+
     // Closing the door restores occlusion.
     if (auto* door = scene.find_door(4, 3)) {
         door->opening = false;
@@ -164,6 +172,11 @@ void test_zbuffer_sprite_occlusion_and_sorting() {
     auto frame_sorted = rc::render_frame(open_room, viewer, atlas, 96, 64);
     size_t mid = (32U * 96U + 48U) * 3U;
     CHECK(frame_sorted.rgb[mid] == 245U);  // nearer beacon core wins over farther sprite
+
+    // Extreme off-screen sprite at grazing depth must clip safely without float-to-int overflow UB.
+    open_room.sprites.push_back({2.25, 1e9, 4});
+    auto frame_extreme = rc::render_frame(open_room, viewer, atlas, 96, 64);
+    CHECK(frame_extreme.rgb == frame_sorted.rgb);
 }
 
 void test_procedural_textures_bounds_and_transparency() {
