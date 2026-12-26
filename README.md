@@ -1,5 +1,8 @@
 # cpp-raycaster
 
+[![CI](https://github.com/tinkerverse-dev/cpp-raycaster/actions/workflows/ci.yml/badge.svg)](https://github.com/tinkerverse-dev/cpp-raycaster/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A software 2D DDA raycasting engine implemented from first principles in pure C++20 STL. It casts vertical screen columns across a discrete tile grid, projects perpendicular wall heights free of radial fish-eye distortion, resolves axis-independent sliding wall collisions and animated sliding doors, composites depth-sorted billboard sprites against a 1D column Z-buffer, draws a top-down minimap overlay, synthesizes procedural wall/sprite textures, and exports `PPM` (`P6`) and 24-bit `BMP` frames.
 
 ## Architecture
